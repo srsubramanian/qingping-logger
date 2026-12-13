@@ -160,3 +160,12 @@ python3 qingping_logger.py fast off
 ```
 
 This changes a setting on the monitor. Uploading every minute uses much more battery, so keep it plugged in while it's on. I haven't confirmed the shortest interval the Lite accepts. If Qingping refuses 60 seconds, try `--seconds 300`.
+
+## Watching from anywhere (Air Lab)
+
+Every `sync`, every `ble log` tick and every `experiment` command also writes
+`~/QingpingData/live.json` (the last 24 hours plus your experiments). The Air Lab
+app, installed from the Claude desktop app on this Mac, reads that file and sends
+the readings to your private Air Lab page, so you can watch on your phone or
+another computer and start, note or stop an experiment from there. The file stays
+out of git.

@@ -13,3 +13,5 @@ reports/
 experiments.csv
 marks.csv
 fast_mode.json
+live.json
+live.json.tmp

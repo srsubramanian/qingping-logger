@@ -831,6 +831,7 @@ def ble_log(store: Store, every: int, mac_filter: str | None, page_every: int) -
                 rows = [row_for(m, c, now, store.place_at(now, places))
                         for m, c in current.items() if now - c.get("heard", 0) <= 60]
                 store.write(rows)
+                write_live_json(store)
                 exp = ex.open_one()
                 tag = f"  [{exp['name']}, {(now - int(exp['start'])) // 60} min]" if exp else ""
                 if rows:
@@ -847,6 +848,37 @@ def ble_log(store: Store, every: int, mac_filter: str | None, page_every: int) -
     print(f"Saving live Bluetooth readings to {store.dir} every {every}s. Ctrl+C to stop.")
     print(f"Live page during an experiment: {store.dir / 'reports' / 'index.html'}")
     asyncio.run(go())
+
+
+# ---------------------------------------------------------------- live.json (for the viewer app)
+LIVE_WINDOW = 24 * 3600
+
+
+def write_live_json(store: Store) -> None:
+    """A small file the Air Lab desktop app reads: last 24 h of readings plus experiments."""
+    try:
+        now = int(time.time())
+        rows = store.readings(now - LIVE_WINDOW, now + 60)
+        ex = Experiments(store)
+        marks = ex._read(ex.mark_path)
+        num = lambda v: None if v in (None, "") else float(v)
+        data = {
+            "updated": now,
+            "readings": [[int(r["timestamp"]), num(r["pm25_ugm3"]), num(r["pm10_ugm3"]),
+                          num(r["co2_ppm"]), num(r["temp_c"]), num(r["humidity_pct"]),
+                          r.get("source") or "cloud"] for r in rows],
+            "experiments": [{"id": e["id"], "name": e["name"], "place": e["place"],
+                             "start": int(e["start"]),
+                             "stop": int(e["stop"]) if e["stop"] else None,
+                             "marks": [{"t": int(m["timestamp"]), "note": m["note"]}
+                                       for m in marks if m["experiment_id"] == e["id"]]}
+                            for e in ex.all()],
+        }
+        tmp = store.dir / "live.json.tmp"
+        tmp.write_text(json.dumps(data, separators=(",", ":")))
+        tmp.replace(store.dir / "live.json")
+    except Exception as e:  # never let the viewer file stop logging
+        print(f"\n(couldn't write live.json: {e})", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- commands
@@ -885,6 +917,7 @@ def sync(api: QingpingAPI, store: Store, quiet: bool = False) -> int:
             print(f"{fmt_local(now)}  {name or mac}: {written} new reading(s), "
                   f"newest {fmt_local(newest)}")
     store.save_state(st)
+    write_live_json(store)
     return total
 
 
@@ -903,6 +936,13 @@ def cmd_devices(api: QingpingAPI) -> None:
 
 
 def experiment_cmd(a, store: Store) -> None:
+    try:
+        _experiment_cmd(a, store)
+    finally:
+        write_live_json(store)
+
+
+def _experiment_cmd(a, store: Store) -> None:
     ex = Experiments(store)
     when = lambda t: parse_time(t) if t else int(time.time())
     if a.ecmd == "start":
