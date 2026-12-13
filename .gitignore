@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+credentials.json
+.qingping/
+QingpingData/
+*.sqlite
+readings.csv
+places.csv
+state.json
+.DS_Store
