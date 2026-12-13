@@ -821,29 +821,53 @@ def ble_log(store: Store, every: int, mac_filter: str | None, page_every: int) -
                 "humidity_pct": cur.get("humidity_pct"), "battery_pct": cur.get("battery_pct"),
                 "source": "ble"}
 
+    status = {"last_tick": None, "last_heard": None, "rows": 0, "restarts": 0, "error": None, "since": int(time.time())}
+
+    def tick(last_page: int) -> int:
+        now = int(time.time())
+        places = store.places()
+        rows = [row_for(m, c, now, store.place_at(now, places))
+                for m, c in current.items() if now - c.get("heard", 0) <= 60]
+        store.write(rows)
+        heard = max((c.get("heard", 0) for c in current.values()), default=0)
+        status.update(last_tick=now, last_heard=heard or None, rows=len(rows))
+        write_live_json(store, {"ble": dict(status)})
+        exp = ex.open_one()
+        tag = f"  [{exp['name']}, {(now - int(exp['start'])) // 60} min]" if exp else ""
+        if rows:
+            r = rows[0]
+            line = (f"{fmt_local(now)[11:]}  PM2.5 {r['pm25_ugm3']}  PM10 {r['pm10_ugm3']}"
+                    f"  CO2 {r['co2_ppm']}  {r['temp_f']}F  RH {r['humidity_pct']}%{tag}")
+        else:
+            since = now - heard if heard else now - status["since"]
+            line = (f"{fmt_local(now)[11:]}  no broadcast heard for {since // 60} min {since % 60} s."
+                    f" Is the monitor within Bluetooth range of this Mac?{tag}")
+        print("\r" + line.ljust(100), end="", flush=True)
+        if exp and now - last_page >= page_every:
+            write_report(store, ex, exp)
+            last_page = now
+        return last_page
+
     async def go():
         last_page = 0
-        async with Scanner(cb):
-            while True:
-                await asyncio.sleep(every)
-                now = int(time.time())
-                places = store.places()
-                rows = [row_for(m, c, now, store.place_at(now, places))
-                        for m, c in current.items() if now - c.get("heard", 0) <= 60]
-                store.write(rows)
-                write_live_json(store)
-                exp = ex.open_one()
-                tag = f"  [{exp['name']}, {(now - int(exp['start'])) // 60} min]" if exp else ""
-                if rows:
-                    r = rows[0]
-                    line = (f"{fmt_local(now)[11:]}  PM2.5 {r['pm25_ugm3']}  PM10 {r['pm10_ugm3']}"
-                            f"  CO2 {r['co2_ppm']}  {r['temp_f']}F  RH {r['humidity_pct']}%{tag}")
-                else:
-                    line = f"{fmt_local(now)[11:]}  waiting for the monitor's broadcast...{tag}"
-                print("\r" + line.ljust(100), end="", flush=True)
-                if exp and now - last_page >= page_every:
-                    write_report(store, ex, exp)
-                    last_page = now
+        while True:
+            started = int(time.time())
+            async with Scanner(cb):
+                while True:
+                    await asyncio.sleep(every)
+                    try:
+                        last_page = tick(last_page)
+                        status["error"] = None
+                    except Exception as e:  # keep logging whatever happens
+                        status["error"] = f"{type(e).__name__}: {e}"
+                        print(f"\n(problem saving this reading, will keep going: {status['error']})", flush=True)
+                    heard = status["last_heard"] or started
+                    if int(time.time()) - max(heard, started) > 45:
+                        break   # nothing heard for 45 s: restart the Bluetooth scan
+            status["restarts"] += 1
+            if status["restarts"] == 1:
+                print("\n(no broadcast heard for 45 s, restarting the Bluetooth scan; it keeps trying)", flush=True)
+            await asyncio.sleep(1)
 
     print(f"Saving live Bluetooth readings to {store.dir} every {every}s. Ctrl+C to stop.")
     print(f"Live page during an experiment: {store.dir / 'reports' / 'index.html'}")
@@ -854,7 +878,7 @@ def ble_log(store: Store, every: int, mac_filter: str | None, page_every: int) -
 LIVE_WINDOW = 24 * 3600
 
 
-def write_live_json(store: Store) -> None:
+def write_live_json(store: Store, extra: dict | None = None) -> None:
     """A small file the Air Lab desktop app reads: last 24 h of readings plus experiments."""
     try:
         now = int(time.time())
@@ -874,6 +898,15 @@ def write_live_json(store: Store) -> None:
                                        for m in marks if m["experiment_id"] == e["id"]]}
                             for e in ex.all()],
         }
+        if extra:
+            data.update(extra)
+        elif (store.dir / "live.json").exists():
+            try:  # keep the Bluetooth logger's status when another command rewrites the file
+                old = json.loads((store.dir / "live.json").read_text())
+                if "ble" in old:
+                    data["ble"] = old["ble"]
+            except Exception:
+                pass
         tmp = store.dir / "live.json.tmp"
         tmp.write_text(json.dumps(data, separators=(",", ":")))
         tmp.replace(store.dir / "live.json")

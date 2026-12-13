@@ -129,6 +129,11 @@ It saves a reading every 5 seconds (`--every` to change) with `source` = `ble`, 
 
 ## Experiments
 
+Keep `ble log` running in its own Terminal window, and run the experiment
+commands in a second window (Cmd+T), or use Start and Stop in Air Lab. The
+monitor has to stay within Bluetooth range of the Mac, roughly the next room.
+
+
 An experiment is an activity you want to measure, like vacuuming a room. Start `ble log` a few minutes early so there's a baseline, then in a second Terminal window:
 
 ```
