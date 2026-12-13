@@ -22,7 +22,7 @@ Saved files (in `~/QingpingData` by default):
 Get the code onto your Mac:
 
 ```
-git clone https://github.com/srsubramanian/qingping-logger.git ~/qingping-app
+git clone https://github.com/srsubramanian/qingping-logger.git ~/Projects/qingping-logger
 ```
 
 Then create the keys file:
@@ -42,7 +42,7 @@ Save and close the file. The `chmod 600` above means only your user can read it.
 ## 3. Check the connection
 
 ```
-cd ~/qingping-app
+cd ~/Projects/qingping-logger
 python3 qingping_logger.py devices
 ```
 

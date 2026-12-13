@@ -26,6 +26,9 @@ import csv
 import json
 import os
 import sqlite3
+import ssl
+import zlib
+import gzip
 import stat
 import sys
 import time
@@ -69,6 +72,37 @@ def load_credentials() -> tuple[str, str]:
     return data["app_key"], data["app_secret"]
 
 
+# ---------------------------------------------------------------- HTTPS
+def ssl_context() -> ssl.SSLContext:
+    """Trust store that works with python.org Python on macOS without the
+    Install Certificates step: certifi if installed, else the macOS bundle."""
+    try:
+        import certifi  # type: ignore
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        pass
+    for bundle in ("/etc/ssl/cert.pem", "/usr/local/etc/openssl/cert.pem"):
+        if os.path.exists(bundle):
+            return ssl.create_default_context(cafile=bundle)
+    return ssl.create_default_context()
+
+
+SSL_CTX = ssl_context()
+
+
+def read_body(resp) -> bytes:
+    raw = resp.read()
+    enc = (resp.headers.get("Content-Encoding") or "").lower()
+    if "gzip" in enc or raw[:2] == b"\x1f\x8b":
+        return gzip.decompress(raw)
+    if "deflate" in enc:
+        try:
+            return zlib.decompress(raw)
+        except zlib.error:
+            return zlib.decompress(raw, -zlib.MAX_WBITS)
+    return raw
+
+
 # ---------------------------------------------------------------- API client
 class QingpingAPI:
     def __init__(self, app_key: str, app_secret: str):
@@ -90,14 +124,32 @@ class QingpingAPI:
         return self._token
 
     def _send(self, req: urllib.request.Request) -> dict:
+        req.add_header("Accept", "application/json")
+        req.add_header("Accept-Encoding", "gzip, deflate")
+        req.add_header("User-Agent", "qingping-logger/1.1")
+        where = req.full_url.split("?")[0]
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return json.loads(r.read().decode() or "{}")
+            with urllib.request.urlopen(req, timeout=30, context=SSL_CTX) as r:
+                status, ctype = r.status, r.headers.get("Content-Type", "")
+                body = read_body(r)
         except urllib.error.HTTPError as e:
-            detail = e.read().decode(errors="replace")[:300]
+            try:
+                detail = read_body(e).decode("utf-8", errors="replace")[:300]
+            except Exception:
+                detail = "(unreadable body)"
             if e.code in (401, 403):
                 raise SystemExit(f"Qingping refused the keys ({e.code}): {detail}")
-            raise RuntimeError(f"HTTP {e.code} from {req.full_url.split('?')[0]}: {detail}")
+            raise RuntimeError(f"HTTP {e.code} from {where}: {detail}")
+        text = body.decode("utf-8", errors="replace").strip()
+        if not text:
+            return {}
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            raise SystemExit(
+                f"Qingping sent something that isn't JSON.\n  URL: {where}\n"
+                f"  HTTP {status}, Content-Type: {ctype or '(none)'}\n"
+                f"  First 300 characters: {text[:300]!r}")
 
     def _call(self, method: str, path: str, params: dict | None = None,
               body: dict | None = None) -> dict:
