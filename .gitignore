@@ -8,3 +8,8 @@ readings.csv
 places.csv
 state.json
 .DS_Store
+.venv/
+reports/
+experiments.csv
+marks.csv
+fast_mode.json

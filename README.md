@@ -2,7 +2,7 @@
 
 Saves every reading from the Qingping Air Monitor Lite to your Mac: PM2.5, PM10, CO2, temperature (°C and °F), humidity and battery. Each reading gets a place label (bedroom, car, outside).
 
-It pulls from Qingping's cloud history, so a sync picks up everything the monitor uploaded since the last one. That includes readings taken while your Mac was asleep or the car was away. It uses only the Python that ships with macOS, so there's nothing to install.
+It pulls from Qingping's cloud history, so a sync picks up everything the monitor uploaded since the last one. That includes readings taken while your Mac was asleep or the car was away. The cloud part uses only the Python that ships with macOS. The live Bluetooth part needs one package (see below).
 
 Saved files (in `~/QingpingData` by default):
 
@@ -105,3 +105,58 @@ python3 qingping_logger.py set-interval --report 600 --collect 300
 ```
 
 The report interval must be at least 60 seconds and a whole multiple of the measure interval. Shorter intervals use more battery when the monitor is unplugged.
+
+## Live readings over Bluetooth (for experiments)
+
+The cloud only gets a reading every 15 minutes. The monitor also broadcasts its readings over Bluetooth every few seconds, and your Mac can save those directly when it's nearby. This part needs one package, `bleak`, which goes in a small private Python folder (`.venv`) inside the project:
+
+```
+cd ~/Projects/qingping-logger
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-ble.txt
+.venv/bin/python qingping_logger.py ble scan
+```
+
+The first time, macOS asks whether Terminal may use Bluetooth. Choose **Allow**. If it never asks and `ble scan` hears nothing, turn Terminal on under **System Settings > Privacy & Security > Bluetooth**.
+
+`ble scan` should list a monitor ending in your MAC with PM2.5, PM10 and CO2 values. Then keep this running in its own Terminal window:
+
+```
+.venv/bin/python qingping_logger.py ble log
+```
+
+It saves a reading every 5 seconds (`--every` to change) with `source` = `ble`, and shows a live line. Cloud readings have `source` = `cloud`. Both go in the same `readings.csv` and `readings.sqlite`.
+
+## Experiments
+
+An experiment is an activity you want to measure, like vacuuming a room. Start `ble log` a few minutes early so there's a baseline, then in a second Terminal window:
+
+```
+python3 qingping_logger.py experiment start "vacuum bedroom" --place bedroom
+python3 qingping_logger.py experiment mark "emptied the bin"
+python3 qingping_logger.py experiment stop
+python3 qingping_logger.py experiment report --open
+```
+
+To record one afterwards, give the times:
+
+```
+python3 qingping_logger.py experiment add "vacuum bedroom" --start 10:20 --stop 10:35 --place bedroom
+```
+
+`experiment report` prints the baseline (30 minutes before), the peak, and how long after stopping each reading took to come back to baseline. It also writes a page to `~/QingpingData/reports/`, with charts, and `index.html` lists every experiment. While an experiment is running, `ble log` rewrites its page every 30 seconds and the page reloads itself, so you can keep it open in Safari. `experiment list` shows them all.
+
+Experiments are saved in `experiments.csv` and `marks.csv`, and as tables in `readings.sqlite`.
+
+To read the pages on your phone, point the data folder at iCloud Drive, for example `--data-dir ~/Library/Mobile\ Documents/com~apple~CloudDocs/QingpingData`, and open them in the Files app.
+
+## Faster cloud readings (optional)
+
+When you're away from the Mac, Bluetooth can't help. `fast on` asks Qingping to have the monitor measure and upload every minute, and `fast off` puts back what it had before:
+
+```
+python3 qingping_logger.py fast on
+python3 qingping_logger.py fast off
+```
+
+This changes a setting on the monitor. Uploading every minute uses much more battery, so keep it plugged in while it's on. I haven't confirmed the shortest interval the Lite accepts. If Qingping refuses 60 seconds, try `--seconds 300`.
